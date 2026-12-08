@@ -1,0 +1,92 @@
+name: Build y análisis SonarCloud
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+    branches: [main, development]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+env:
+  SOLUTION: 'Dsw2025Tpi.sln'
+  SONAR_PROJECT_KEY: 'MarcosB007_ICS2026-backend'
+  SONAR_ORGANIZATION_KEY: 'marcosb007'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      RUN_SONAR: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configurar JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Elegir directorio para el SDK
+        shell: pwsh
+        run: '"DOTNET_INSTALL_DIR=$env:RUNNER_TEMP/dotnet8" >> $env:GITHUB_ENV'
+
+      - name: Configurar SDK .NET 8
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Instalar SonarScanner para .NET
+        if: env.RUN_SONAR == 'true'
+        run: dotnet tool install --global dotnet-sonarscanner --version 12.1.0
+
+      - name: Iniciar análisis SonarCloud
+        if: env.RUN_SONAR == 'true'
+        shell: pwsh
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          dotnet sonarscanner begin `
+            "/k:$env:SONAR_PROJECT_KEY" `
+            "/o:$env:SONAR_ORGANIZATION_KEY" `
+            "/d:sonar.token=$env:SONAR_TOKEN" `
+            "/d:sonar.host.url=https://sonarcloud.io" `
+            "/d:sonar.scanner.skipJreProvisioning=true" `
+            "/d:sonar.cs.opencover.reportsPaths=**/TestResults/**/coverage.opencover.xml" `
+            "/d:sonar.exclusions=**/bin/**,**/obj/**,**/Migrations/**"
+
+      - name: Compilar la solución
+        shell: pwsh
+        run: dotnet build "$env:SOLUTION" --configuration Release --no-incremental
+
+      - name: Ejecutar pruebas con cobertura OpenCover
+        shell: pwsh
+        run: |
+          dotnet test "$env:SOLUTION" --configuration Release --no-build `
+            --results-directory "$env:GITHUB_WORKSPACE/TestResults" `
+            --collect "XPlat Code Coverage" `
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+
+      - name: Verificar el reporte de cobertura
+        shell: pwsh
+        run: |
+          $reports = Get-ChildItem "$env:GITHUB_WORKSPACE/TestResults" `
+            -Recurse -File -Filter coverage.opencover.xml -ErrorAction SilentlyContinue
+          if (-not $reports) {
+            throw "No se generó coverage.opencover.xml."
+          }
+          $reports | Select-Object -ExpandProperty FullName
+
+      - name: Enviar análisis a SonarCloud
+        if: env.RUN_SONAR == 'true'
+        shell: pwsh
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: dotnet sonarscanner end "/d:sonar.token=$env:SONAR_TOKEN"
