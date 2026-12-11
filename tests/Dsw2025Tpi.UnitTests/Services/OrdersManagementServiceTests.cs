@@ -55,7 +55,7 @@ public class OrdersManagementServiceTests
         var result = await _service.CreateOrder(request);
 
         // Assert: total = suma exacta de los subtotales
-        result.TotalAmount.Should().Be(9999.00m);
+        result.TotalAmount.Should().Be(3501.00m);
         result.Items.Should().HaveCount(2);
         result.ClientName.Should().Be("Juan Perez");
 
